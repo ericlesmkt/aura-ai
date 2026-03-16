@@ -31,13 +31,45 @@ export default function HistoricoAura() {
   const [loading, setLoading] = useState(true);
   const [editingScript, setEditingScript] = useState<ScriptRecord | null>(null);
 
-  useEffect(() => { fetchScripts(); }, []);
+  // Estados de Autenticação e Usuário
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [userInitials, setUserInitials] = useState('..');
+  const [userId, setUserId] = useState<string | null>(null);
 
-  const fetchScripts = async () => {
+  // 1️⃣ CADEADO DE SEGURANÇA: Verifica se está logado ao carregar
+  useEffect(() => {
+    const checkAuthAndFetch = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      
+      if (!session) {
+        window.location.href = '/login'; // Chuta pra fora!
+        return;
+      }
+      
+      setUserId(session.user.id);
+
+      // Puxa o nome para o Avatar
+      const { data: profile } = await supabase.from('profiles').select('name').eq('user_id', session.user.id).single();
+      if (profile && profile.name) {
+        setUserInitials(profile.name.substring(0, 2).toUpperCase());
+      } else {
+        setUserInitials(session.user.email?.substring(0, 2).toUpperCase() || 'AI');
+      }
+      
+      setLoadingAuth(false);
+      // Depois de confirmar quem é o usuário, busca OS ROTEIROS DELE
+      fetchScripts(session.user.id);
+    };
+    
+    checkAuthAndFetch();
+  }, []);
+
+  const fetchScripts = async (currentUserId: string) => {
     setLoading(true);
     const { data, error } = await supabase
       .from('scripts')
       .select('id, gancho_type, content, is_viral, created_at')
+      .eq('profile_id', currentUserId)
       .order('created_at', { ascending: false });
 
     if (!error && data) {
@@ -45,12 +77,10 @@ export default function HistoricoAura() {
         let parsedContent = item.content;
         let recoveredGancho = item.gancho_type;
         
-        // 1. Converte se o n8n tiver guardado como String
         if (typeof parsedContent === 'string') {
           try { parsedContent = JSON.parse(parsedContent); } catch (e) { console.log("Erro ao converter", e); }
         }
 
-        // 2. O DESAFIO DA BONECA RUSSA: Abre o objeto aninhado se existir
         if (parsedContent && parsedContent.content) {
           if (parsedContent.gancho_type) {
             recoveredGancho = parsedContent.gancho_type;
@@ -58,7 +88,6 @@ export default function HistoricoAura() {
           parsedContent = parsedContent.content;
         }
 
-        // 3. Blindagem contra lixo/erros antigos no banco
         if (!parsedContent || !parsedContent.a) {
           parsedContent = {
             a: { visual: '⚠️ Erro Visual: Roteiro antigo/incompatível', audio: '⚠️ Erro Áudio: Estrutura incompatível com o sistema atual.' },
@@ -92,7 +121,7 @@ export default function HistoricoAura() {
   };
 
   const saveScript = async () => {
-    if (!editingScript) return;
+    if (!editingScript || !userId) return;
     const { error } = await supabase.from('scripts').update({
         gancho_type: editingScript.gancho_type,
         content: editingScript.content,
@@ -102,36 +131,102 @@ export default function HistoricoAura() {
     if (error) alert("Erro: " + error.message);
     else {
       setEditingScript(null);
-      fetchScripts();
+      fetchScripts(userId);
     }
   };
 
   const deleteScript = async (id: string) => {
     if (!window.confirm("Certeza que deseja deletar esse roteiro?")) return;
+    if (!userId) return;
+    
     const { error } = await supabase.from('scripts').delete().eq('id', id);
     if (!error) {
       setEditingScript(null);
-      fetchScripts();
+      fetchScripts(userId);
     }
   };
 
+  // ==========================================
+  // 💀 SKELETON LOADING (HISTÓRICO)
+  // ==========================================
+  if (loadingAuth) {
+    return (
+      <div className="relative min-h-screen bg-black overflow-hidden flex flex-col">
+        {/* Glow */}
+        <div className="absolute top-[-10%] left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-gradient-to-tr from-violet-600/10 via-fuchsia-600/10 to-orange-500/5 blur-[120px] rounded-full pointer-events-none z-0"></div>
+
+        {/* Skeleton Navbar */}
+        <nav className="relative z-40 w-full border-b border-white/5 bg-black/50">
+          <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+            <div className="w-24 h-6 bg-white/5 rounded-md animate-pulse"></div>
+            <div className="flex items-center gap-6 md:gap-8">
+              <div className="w-16 h-4 bg-white/5 rounded flex-shrink-0 animate-pulse hidden md:block"></div>
+              <div className="w-20 h-4 bg-white/5 rounded flex-shrink-0 animate-pulse"></div>
+              <div className="h-8 w-8 rounded-full bg-white/10 flex-shrink-0 animate-pulse"></div>
+            </div>
+          </div>
+        </nav>
+
+        {/* Skeleton Principal */}
+        <main className="relative z-10 flex-1 w-full px-6 flex flex-col max-w-6xl mx-auto py-10">
+          {/* Header Skeleton */}
+          <header className="mb-10 flex flex-col items-center md:items-start">
+            <div className="w-64 md:w-96 h-10 md:h-12 bg-white/5 rounded-xl animate-pulse mb-3"></div>
+            <div className="w-48 md:w-72 h-4 bg-white/5 rounded-md animate-pulse"></div>
+          </header>
+
+          <div className="w-full flex flex-col md:flex-row gap-8 items-start">
+            {/* Coluna Esquerda: Lista de Roteiros */}
+            <div className="w-full md:w-1/3 flex flex-col gap-4">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="bg-[#080808] border border-white/5 p-5 rounded-2xl">
+                  <div className="flex justify-between items-center mb-3">
+                    <div className="w-16 h-5 bg-white/5 rounded-md animate-pulse"></div>
+                    <div className="w-12 h-3 bg-white/5 rounded-md animate-pulse"></div>
+                  </div>
+                  <div className="w-full h-4 bg-white/5 rounded-md animate-pulse mb-2"></div>
+                  <div className="w-3/4 h-4 bg-white/5 rounded-md animate-pulse"></div>
+                </div>
+              ))}
+            </div>
+
+            {/* Coluna Direita: Editor/Empty State */}
+            <div className="w-full md:w-2/3">
+              <div className="flex flex-col items-center justify-center h-full min-h-[500px] border border-white/5 border-dashed rounded-3xl bg-[#050505]">
+                <div className="w-16 h-16 rounded-full bg-white/5 animate-pulse mb-4"></div>
+                <div className="w-48 h-5 bg-white/5 rounded-md animate-pulse mb-2"></div>
+                <div className="w-64 h-4 bg-white/5 rounded-md animate-pulse"></div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // RENDERIZAÇÃO REAL DO HISTÓRICO
+  // ==========================================
   return (
     <div className="relative min-h-screen bg-black text-slate-200 selection:bg-fuchsia-500/30 selection:text-fuchsia-200 font-sans overflow-hidden flex flex-col">
       
-      {/* GLOW DE FUNDO (Igual ao da Home) */}
+      {/* GLOW DE FUNDO */}
       <div className="absolute top-[-10%] left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-gradient-to-tr from-violet-600/20 via-fuchsia-600/20 to-orange-500/10 blur-[120px] rounded-full pointer-events-none z-0"></div>
 
-      {/* NAVEGAÇÃO (Igual ao da Home) */}
+      {/* NAVEGAÇÃO UNIFICADA E PADRONIZADA */}
       <nav className="relative z-40 w-full border-b border-white/[0.08] backdrop-blur-2xl bg-black/50">
         <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="text-xl font-semibold tracking-tight text-white flex items-center gap-1 cursor-pointer" onClick={() => window.location.href = '/'}>
+          <div className="text-xl font-semibold tracking-tight text-white flex items-center gap-1 cursor-pointer" onClick={() => window.location.href = '/gerador'}>
             AURA<span className="text-fuchsia-500">.AI</span>
           </div>
-          <div className="flex items-center gap-8 text-sm font-medium text-slate-400">
-            <a href="/" className="px-4 py-2 rounded-lg border border-white/10 hover:bg-white/5 transition-colors text-sm font-medium text-white">
-              ← Voltar ao Gerador
+          <div className="flex items-center gap-6 md:gap-8 text-sm font-medium text-slate-400">
+            <a href="/gerador" className="hover:text-white transition-colors duration-200 hidden md:block">Gerador</a>
+            <span className="text-white font-bold cursor-default">Histórico</span>
+            
+            {/* AVATAR COM LINK PARA CONTA */}
+            <a href="/conta" className="h-8 w-8 rounded-full bg-gradient-to-tr from-violet-500 to-orange-500 flex items-center justify-center text-white text-xs font-bold ring-2 ring-black hover:scale-105 transition-transform shadow-[0_0_15px_rgba(236,72,153,0.3)] overflow-hidden">
+              {userInitials}
             </a>
-            <div className="h-8 w-8 rounded-full bg-gradient-to-tr from-violet-500 to-orange-500 flex items-center justify-center text-white text-xs font-bold ring-2 ring-black cursor-pointer shadow-[0_0_15px_rgba(236,72,153,0.3)]">EL</div>
           </div>
         </div>
       </nav>

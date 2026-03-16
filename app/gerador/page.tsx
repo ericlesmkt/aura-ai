@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { supabase } from '@/lib/supabase';
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -20,7 +21,12 @@ const loadingPhrases = [
   "Cortando linguagem de publicidade...",
 ];
 
-export default function Home() {
+export default function GeradorAura() {
+  // Estados de Autenticação e Usuário
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [userInitials, setUserInitials] = useState('..');
+
   const [appState, setAppState] = useState<'idle' | 'generating' | 'success'>('idle');
   const [phraseIndex, setPhraseIndex] = useState(0);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -37,6 +43,31 @@ export default function Home() {
   
   const [generatedResult, setGeneratedResult] = useState<any>(null);
 
+  // CADEADO DE SEGURANÇA
+  useEffect(() => {
+    const checkAuth = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      
+      if (!session) {
+        window.location.href = '/login'; 
+        return;
+      }
+      
+      setUserId(session.user.id);
+
+      const { data: profile } = await supabase.from('profiles').select('name').eq('user_id', session.user.id).single();
+      if (profile && profile.name) {
+        setUserInitials(profile.name.substring(0, 2).toUpperCase());
+      } else {
+        setUserInitials(session.user.email?.substring(0, 2).toUpperCase() || 'AI');
+      }
+      
+      setLoadingAuth(false);
+    };
+    
+    checkAuth();
+  }, []);
+
   useEffect(() => {
     let interval: NodeJS.Timeout;
     if (appState === 'generating') {
@@ -52,53 +83,73 @@ export default function Home() {
       alert("Por favor, preencha o Produto e a Oferta antes de gerar.");
       return;
     }
+    if (!userId) return;
+
+    // CATRACA DE CRÉDITOS
+    const { data: saas } = await supabase
+      .from('saas_accounts')
+      .select('available_credits, monthly_scripts_used, scripts_limit')
+      .eq('id', userId)
+      .single();
+
+    if (saas) {
+      const totalAvailable = (saas.scripts_limit - saas.monthly_scripts_used) + saas.available_credits;
+      if (totalAvailable <= 0) {
+        alert("Seu limite de roteiros acabou! Faça um upgrade ou adicione créditos para continuar.");
+        window.location.href = '/conta';
+        return; 
+      }
+    }
 
     setAppState('generating');
     
     try {
-      // 🚀 NOVA URL DE PRODUÇÃO ATUALIZADA AQUI:
       const response = await fetch('https://webhook.chamainside.com/webhook/aura-ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ niche, offer, location, tone, duration, characters, mandatoryPhrase })
+        body: JSON.stringify({ 
+          userId, // 👈 AQUI ESTAVA FALTANDO! Agora estamos mandando a identidade pro n8n
+          niche, 
+          offer, 
+          location, 
+          tone, 
+          duration, 
+          characters, 
+          mandatoryPhrase 
+        })
       });
 
       if (!response.ok) throw new Error('Falha na comunicação');
       const data = await response.json();
       setGeneratedResult(data);
       setAppState('success'); 
+
+      // DESCONTO DO CRÉDITO
+      if (saas) {
+        let newUsed = saas.monthly_scripts_used;
+        let newAvail = saas.available_credits;
+        
+        if (newUsed < saas.scripts_limit) {
+          newUsed += 1;
+        } else {
+          newAvail -= 1;
+        }
+
+        await supabase.from('saas_accounts').update({
+          monthly_scripts_used: newUsed,
+          available_credits: newAvail
+        }).eq('id', userId);
+      }
+
     } catch (error) {
       console.error(error);
-      alert("Houve uma falha. Tente novamente.");
+      alert("Houve uma falha ao gerar. Tente novamente. Seu crédito não foi descontado.");
       setAppState('idle');
     }
   };
 
   const handleCopy = (data: any) => {
-    // FORMATO DE SAÍDA EXATO DO PROMPT ORIGINAL PARA WHATSAPP
-    const text = `
-🎬 ROTEIRO AURA: ${data.gancho_type}
-
-1️⃣ (A) ABERTURA
-🎥: ${data.content.a.visual}
-🗣️: "${data.content.a.audio}"
-
-2️⃣ (U) UNIVERSO
-🎥: ${data.content.u.visual}
-🗣️: "${data.content.u.audio}"
-
-3️⃣ (R) RETENÇÃO
-🎥: ${data.content.r.visual}
-🗣️: "${data.content.r.audio}"
-
-4️⃣ (A) AÇÃO
-🎥: ${data.content.a_final.visual}
-🗣️: "${data.content.a_final.audio}"
-
-Encerramento:
-Gerado por AURA AI
-    `.trim();
-
+    const text = `🎬 ROTEIRO AURA: ${data.gancho_type}\n\n1️⃣ (A) ABERTURA\n🎥: ${data.content.a.visual}\n🗣️: "${data.content.a.audio}"\n\n2️⃣ (U) UNIVERSO\n🎥: ${data.content.u.visual}\n🗣️: "${data.content.u.audio}"\n\n3️⃣ (R) RETENÇÃO\n🎥: ${data.content.r.visual}\n🗣️: "${data.content.r.audio}"\n\n4️⃣ (A) AÇÃO\n🎥: ${data.content.a_final.visual}\n🗣️: "${data.content.a_final.audio}"\n\nEncerramento:\nGerado por AURA AI`;
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -109,6 +160,63 @@ Gerado por AURA AI
     setGeneratedResult(null);
   };
 
+  // ==========================================
+  // 💀 SKELETON LOADING (NOVO PADRÃO BIG TECH)
+  // ==========================================
+  if (loadingAuth) {
+    return (
+      <div className="relative min-h-screen bg-black overflow-hidden flex flex-col">
+        {/* Glow */}
+        <div className="absolute top-[-10%] left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-gradient-to-tr from-violet-600/10 via-fuchsia-600/10 to-orange-500/5 blur-[120px] rounded-full pointer-events-none z-0"></div>
+
+        {/* Skeleton Navbar */}
+        <nav className="relative z-40 w-full border-b border-white/5 bg-black/50">
+          <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+            <div className="w-24 h-6 bg-white/5 rounded-md animate-pulse"></div>
+            <div className="flex items-center gap-6 md:gap-8">
+              <div className="w-16 h-4 bg-white/5 rounded flex-shrink-0 animate-pulse hidden md:block"></div>
+              <div className="w-16 h-4 bg-white/5 rounded flex-shrink-0 animate-pulse"></div>
+              <div className="h-8 w-8 rounded-full bg-white/10 flex-shrink-0 animate-pulse"></div>
+            </div>
+          </div>
+        </nav>
+
+        {/* Skeleton Conteúdo Principal */}
+        <main className="relative z-10 flex-1 w-full px-6 flex flex-col justify-center max-w-4xl mx-auto py-12">
+          <div className="w-full max-w-3xl mx-auto flex flex-col gap-10">
+            {/* Títulos */}
+            <div className="flex flex-col items-center gap-4">
+              <div className="w-3/4 md:w-1/2 h-12 md:h-16 bg-white/5 rounded-2xl animate-pulse"></div>
+              <div className="w-2/3 md:w-1/3 h-6 bg-white/5 rounded-lg animate-pulse mt-2"></div>
+            </div>
+
+            {/* Cartão do Formulário */}
+            <div className="relative bg-[#050505] rounded-3xl p-8 md:p-10 flex flex-col gap-8 border border-white/5">
+              <div className="space-y-6">
+                <div className="space-y-3">
+                  <div className="w-32 h-4 bg-white/5 rounded animate-pulse"></div>
+                  <div className="w-full h-14 bg-white/5 rounded-xl animate-pulse"></div>
+                </div>
+                <div className="space-y-3">
+                  <div className="w-20 h-4 bg-white/5 rounded animate-pulse"></div>
+                  <div className="w-full h-24 bg-white/5 rounded-xl animate-pulse"></div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="w-full h-12 bg-white/5 rounded-xl animate-pulse"></div>
+                  <div className="w-full h-12 bg-white/5 rounded-xl animate-pulse"></div>
+                </div>
+              </div>
+              <div className="w-full h-14 bg-white/10 rounded-xl animate-pulse mt-2"></div>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // RENDERIZAÇÃO REAL DO GERADOR
+  // ==========================================
   return (
     <div className="relative min-h-screen bg-black text-slate-200 selection:bg-fuchsia-500/30 selection:text-fuchsia-200 font-sans overflow-hidden flex flex-col">
       <div className="absolute top-[-10%] left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-gradient-to-tr from-violet-600/20 via-fuchsia-600/20 to-orange-500/10 blur-[120px] rounded-full pointer-events-none z-0"></div>
@@ -118,9 +226,12 @@ Gerado por AURA AI
           <div className="text-xl font-semibold tracking-tight text-white flex items-center gap-1 cursor-pointer" onClick={handleReset}>
             AURA<span className="text-fuchsia-500">.AI</span>
           </div>
-          <div className="flex items-center gap-8 text-sm font-medium text-slate-400">
+          <div className="flex items-center gap-6 md:gap-8 text-sm font-medium text-slate-400">
+            <span className="text-white font-bold cursor-default hidden md:block">Gerador</span>
             <a href="/historico" className="hover:text-white transition-colors duration-200">Histórico</a>
-            <div className="h-8 w-8 rounded-full bg-gradient-to-tr from-violet-500 to-orange-500 flex items-center justify-center text-white text-xs font-bold ring-2 ring-black">EL</div>
+            <a href="/conta" className="h-8 w-8 rounded-full bg-gradient-to-tr from-violet-500 to-orange-500 flex items-center justify-center text-white text-xs font-bold ring-2 ring-black hover:scale-105 transition-transform shadow-[0_0_15px_rgba(236,72,153,0.3)] overflow-hidden">
+              {userInitials}
+            </a>
           </div>
         </div>
       </nav>
@@ -212,6 +323,7 @@ Gerado por AURA AI
              </motion.div>
           )}
 
+          {/* TELA 3: SUCESSO */}
           {appState === 'success' && generatedResult && (() => {
             const finalData = generatedResult;
             return (
